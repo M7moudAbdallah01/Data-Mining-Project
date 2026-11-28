@@ -1,42 +1,53 @@
 import pandas as pd
 import numpy as np
+import joblib
 
 from pathlib import Path
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "Data"
 DATA_PATH = DATA_DIR / "melb_data(Uncleaned).csv"
+INFO_PATH = BASE_DIR / "preprocessing_info.pkl"
 
 RANDOM_STATE = 42
 TARGET = "Price"
 
-# Columns for Outliers treatment
-OUTLIER_COLS = ["Rooms", "Distance", "Bedroom2", "Bathroom", "Car",
-                "Landsize", "BuildingArea"]
+OUTLIER_COLS = [
+    "Rooms", "Distance", "Bedroom2", "Bathroom", "Car",
+    "Landsize", "BuildingArea"
+]
+
+
+def create_encoder():
+    try:
+        return OneHotEncoder(handle_unknown="ignore", sparse_output=False)
+    except TypeError:
+        return OneHotEncoder(handle_unknown="ignore", sparse=False)
 
 
 def clean_data(df):
     df = df.copy()
 
-    # Extract year and month from date
-    date = pd.to_datetime(df["Date"], dayfirst=True, errors="coerce")
-    df["SaleYear"] = date.dt.year
-    df["SaleMonth"] = date.dt.month
+    if "Date" in df.columns:
+        date = pd.to_datetime(df["Date"], dayfirst=True, errors="coerce")
+        df["SaleYear"] = date.dt.year
+        df["SaleMonth"] = date.dt.month
 
-    # Drop unnecessary columns
     df = df.drop(columns=["Address", "Date"], errors="ignore")
 
-    # Invalid building year
-    if "YearBuilt" in df.columns:
-        df.loc[(df["YearBuilt"] < 1800) |
-               (df["YearBuilt"] > df["SaleYear"] + 3), "YearBuilt"] = np.nan
+    if "YearBuilt" in df.columns and "SaleYear" in df.columns:
+        invalid_year = (
+            (df["YearBuilt"] < 1800) |
+            (df["YearBuilt"] > df["SaleYear"] + 3)
+        )
+        df.loc[invalid_year, "YearBuilt"] = np.nan
 
-    # Invalid bedrooms count
-    df.loc[df["Bedroom2"] > df["Rooms"] + 5, "Bedroom2"] = np.nan
+    if "Bedroom2" in df.columns and "Rooms" in df.columns:
+        df.loc[df["Bedroom2"] > df["Rooms"] + 5, "Bedroom2"] = np.nan
 
-    # Treat invalid values as Missing
     if "BuildingArea" in df.columns:
         df.loc[df["BuildingArea"] <= 10, "BuildingArea"] = np.nan
 
@@ -47,97 +58,94 @@ def clean_data(df):
 
 
 def fill_council(X, council_by_suburb):
-    # Fill CouncilArea using the most frequent value in each Suburb
-    X["CouncilArea"] = X["CouncilArea"].fillna(
-        X["Suburb"].map(council_by_suburb)
-    )
+    if "CouncilArea" in X.columns and "Suburb" in X.columns:
+        X["CouncilArea"] = X["CouncilArea"].fillna(
+            X["Suburb"].map(council_by_suburb)
+        )
     return X
 
 
-def imbalance_weights(y_log, bins=10):
-    # Higher weights for rare price ranges
-    groups = pd.cut(y_log, bins=bins, labels=False)
-    weights = 1 / np.sqrt(groups.map(groups.value_counts()))
-    weights = (weights / weights.mean()).clip(upper=5)
-    return weights / weights.mean()
-
-
 def transform_new(df_new, info):
-    # Apply the same preprocessing to new data without fitting
     X = clean_data(df_new).drop(columns=[TARGET], errors="ignore")
     X = fill_council(X, info["council_by_suburb"])
 
-    num = info["numeric_cols"]
-    X[num] = X[num].astype(float).fillna(info["numeric_medians"])
+    numeric_cols = info["numeric_cols"]
+    categorical_cols = info["categorical_cols"]
+
+    X[numeric_cols] = X[numeric_cols].astype(float)
+    X[numeric_cols] = X[numeric_cols].fillna(info["numeric_medians"])
 
     for col, value in info["categorical_modes"].items():
         X[col] = X[col].fillna(value)
 
     for col, (lower, upper) in info["outlier_limits"].items():
-        X[col] = X[col].clip(lower, upper)
+        if col in X.columns:
+            X[col] = X[col].clip(lower, upper)
 
-    X = pd.get_dummies(X, columns=info["categorical_cols"], dtype=int)
-    X = X.reindex(columns=info["dummy_columns"], fill_value=0)
+    encoded_values = info["encoder"].transform(X[categorical_cols])
+    encoded_columns = info["encoder"].get_feature_names_out(categorical_cols)
+
+    X_encoded = pd.DataFrame(
+        encoded_values,
+        columns=encoded_columns,
+        index=X.index
+    )
+
+    X = pd.concat([X[numeric_cols], X_encoded], axis=1)
+    X = X.reindex(columns=info["all_dummy_columns"], fill_value=0)
     X = X[info["selected_features"]]
 
-    return pd.DataFrame(
+    X_scaled = pd.DataFrame(
         info["scaler"].transform(X),
         columns=info["selected_features"],
         index=X.index
     )
 
+    return X_scaled
+
 
 def main():
-    # 1) Read CSV file
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 1) Read data and remove duplicates / invalid prices.
     df = pd.read_csv(DATA_PATH)
     print("Original shape:", df.shape)
 
-    # 2) Remove duplicates
     rows_before = len(df)
     df = df.drop_duplicates()
     print("Duplicates removed:", rows_before - len(df))
 
-    # Remove rows with invalid prices
     df = df.dropna(subset=[TARGET])
     df = df[df[TARGET] > 0]
 
-    # 3) Clean data
+    # 2) Initial cleaning.
     df = clean_data(df)
     print("Shape after cleaning:", df.shape)
 
-    # Separate Features and Target
     X = df.drop(columns=[TARGET])
-    y = df[TARGET]
+    y = np.log1p(df[TARGET])
 
-    # Log transformation
-    y_log = np.log1p(y)
-
-    # 4) Train/Test Split (80% training, 20% testing)
+    # 3) Train/Test split before fitting preprocessing steps.
     X_train, X_test, y_train, y_test = train_test_split(
-        X, y_log, test_size=0.20, random_state=RANDOM_STATE
+        X, y, test_size=0.20, random_state=RANDOM_STATE
     )
 
-    X_train, X_test = X_train.copy(), X_test.copy()
+    X_train = X_train.copy()
+    X_test = X_test.copy()
 
-    # Identify numerical and categorical columns
-    numeric_cols = X_train.select_dtypes(
-        include=np.number
-    ).columns.tolist()
+    numeric_cols = X_train.select_dtypes(include=np.number).columns.tolist()
+    categorical_cols = X_train.select_dtypes(exclude=np.number).columns.tolist()
 
-    categorical_cols = X_train.select_dtypes(
-        exclude=np.number
-    ).columns.tolist()
+    # 4) Learn CouncilArea mapping from training data only.
+    council_by_suburb = {}
 
-    # Calculate Outlier limits from training data
-    raw_quantiles = X_train[OUTLIER_COLS].quantile([0.25, 0.75])
-
-    # 5) Missing Values
-    council_by_suburb = (
-        X_train.dropna(subset=["CouncilArea"])
-        .groupby("Suburb")["CouncilArea"]
-        .agg(lambda s: s.mode().iloc[0])
-        .to_dict()
-    )
+    if "CouncilArea" in X_train.columns and "Suburb" in X_train.columns:
+        council_by_suburb = (
+            X_train.dropna(subset=["CouncilArea"])
+            .groupby("Suburb")["CouncilArea"]
+            .agg(lambda values: values.mode().iloc[0])
+            .to_dict()
+        )
 
     X_train = fill_council(X_train, council_by_suburb)
     X_test = fill_council(X_test, council_by_suburb)
@@ -145,13 +153,12 @@ def main():
     X_train[numeric_cols] = X_train[numeric_cols].astype(float)
     X_test[numeric_cols] = X_test[numeric_cols].astype(float)
 
-    # Fill numerical missing values using training median
+    # 5) Missing values: fit medians/modes on training data only.
     numeric_medians = X_train[numeric_cols].median()
 
     X_train[numeric_cols] = X_train[numeric_cols].fillna(numeric_medians)
     X_test[numeric_cols] = X_test[numeric_cols].fillna(numeric_medians)
 
-    # Fill categorical missing values using training mode
     categorical_modes = {}
 
     for col in categorical_cols:
@@ -166,58 +173,80 @@ def main():
         X_train[col] = X_train[col].fillna(fill_value)
         X_test[col] = X_test[col].fillna(fill_value)
 
-    # 6) Outliers Detection using IQR and Capping
+    # 6) Outlier treatment using training data only.
     outlier_limits = {}
 
-    print("\nOutliers (train):")
+    print("\nOutliers (training data):")
 
     for col in OUTLIER_COLS:
-        q1 = raw_quantiles.loc[0.25, col]
-        q3 = raw_quantiles.loc[0.75, col]
+        if col not in X_train.columns:
+            continue
+
+        q1 = X_train[col].quantile(0.25)
+        q3 = X_train[col].quantile(0.75)
         iqr = q3 - q1
 
         lower = q1 - 1.5 * iqr
         upper = q3 + 1.5 * iqr
 
-        # Wider limits for some columns
         if col in ["Rooms", "Bedroom2", "Bathroom", "Car"]:
             lower, upper = X_train[col].quantile([0.001, 0.995])
 
-        count = ((X_train[col] < lower) | (X_train[col] > upper)).sum()
-
-        print(
-            f"  {col:13s} limits=({lower:.1f}, {upper:.1f}) "
-            f"outliers={count}"
-        )
+        outlier_count = (
+            (X_train[col] < lower) | (X_train[col] > upper)
+        ).sum()
 
         outlier_limits[col] = (lower, upper)
 
         X_train[col] = X_train[col].clip(lower, upper)
         X_test[col] = X_test[col].clip(lower, upper)
 
-    # 7) Encoding: One-Hot Encoding
-    X_train = pd.get_dummies(
-        X_train, columns=categorical_cols, dtype=int
+        print(
+            f"{col:13s} limits=({lower:.2f}, {upper:.2f}) "
+            f"outliers={outlier_count}"
+        )
+
+    # 7) One-Hot Encoding.
+    encoder = create_encoder()
+
+    train_encoded_values = encoder.fit_transform(
+        X_train[categorical_cols]
+    )
+    test_encoded_values = encoder.transform(
+        X_test[categorical_cols]
     )
 
-    X_test = pd.get_dummies(
-        X_test, columns=categorical_cols, dtype=int
+    encoded_columns = encoder.get_feature_names_out(categorical_cols)
+
+    X_train_encoded = pd.DataFrame(
+        train_encoded_values,
+        columns=encoded_columns,
+        index=X_train.index
     )
 
-    # Align train and test columns
-    X_test = X_test.reindex(columns=X_train.columns, fill_value=0)
+    X_test_encoded = pd.DataFrame(
+        test_encoded_values,
+        columns=encoded_columns,
+        index=X_test.index
+    )
 
-    # 8) Feature Selection: Top 25 features
+    X_train = pd.concat(
+        [X_train[numeric_cols], X_train_encoded], axis=1
+    )
+    X_test = pd.concat(
+        [X_test[numeric_cols], X_test_encoded], axis=1
+    )
+
+    # 8) Feature Selection: select up to 25 features.
     all_dummy_columns = X_train.columns.tolist()
-
     correlations = X_train.corrwith(y_train).abs().fillna(0)
 
     selected_features = []
 
     for col in correlations.sort_values(ascending=False).index:
         if all(
-            abs(X_train[col].corr(X_train[s])) <= 0.90
-            for s in selected_features
+            abs(X_train[col].corr(X_train[selected])) <= 0.90
+            for selected in selected_features
         ):
             selected_features.append(col)
 
@@ -227,7 +256,7 @@ def main():
     X_train = X_train[selected_features]
     X_test = X_test[selected_features]
 
-    # 9) Feature Scaling
+    # 9) Feature Scaling.
     scaler = StandardScaler()
 
     X_train_scaled = pd.DataFrame(
@@ -242,64 +271,53 @@ def main():
         index=X_test.index
     )
 
-    # Handle Imbalance: Weights for training data only
-    sample_weights = imbalance_weights(y_train)
-
-    print(
-        f"\nSample weights: min={sample_weights.min():.2f}, "
-        f"max={sample_weights.max():.2f}"
-    )
-
-    # 10) Save Preprocessed Data
+    # 10) Save preprocessed training and testing data.
     train_output = X_train_scaled.copy()
-
     train_output["Price_log"] = y_train
     train_output["Price"] = np.expm1(y_train)
-    train_output["sample_weight"] = sample_weights
 
     test_output = X_test_scaled.copy()
-
     test_output["Price_log"] = y_test
     test_output["Price"] = np.expm1(y_test)
 
-    train_output.to_csv(
-        DATA_DIR / "train_preprocessed.csv",
-        index=False
-    )
+    train_output.to_csv(DATA_DIR / "train_preprocessed.csv", index=False)
+    test_output.to_csv(DATA_DIR / "test_preprocessed.csv", index=False)
 
-    test_output.to_csv(
-        DATA_DIR / "test_preprocessed.csv",
-        index=False
-    )
-
-    # Save full processed dataset
     full_output = pd.concat([
         train_output.assign(Split="train"),
-        test_output.assign(sample_weight=1.0, Split="test")
-    ]).sort_index()
+        test_output.assign(Split="test")
+    ])
 
     full_output.to_csv(
         DATA_DIR / "melb_preprocessed_full.csv",
         index=False
     )
 
-    print(
-        "Missing after preprocessing:",
-        int(
-            X_train_scaled.isna().sum().sum()
-            + X_test_scaled.isna().sum().sum()
-        )
-    )
+    # Save fitted preprocessing objects for new-house prediction.
+    preprocessing_info = {
+        "numeric_cols": numeric_cols,
+        "categorical_cols": categorical_cols,
+        "numeric_medians": numeric_medians,
+        "categorical_modes": categorical_modes,
+        "council_by_suburb": council_by_suburb,
+        "outlier_limits": outlier_limits,
+        "encoder": encoder,
+        "all_dummy_columns": all_dummy_columns,
+        "selected_features": selected_features,
+        "scaler": scaler
+    }
+
+    joblib.dump(preprocessing_info, INFO_PATH)
+
+    print("\nMissing values after preprocessing:")
+    print("Train:", int(X_train_scaled.isna().sum().sum()))
+    print("Test:", int(X_test_scaled.isna().sum().sum()))
 
     print("\nPreprocessing completed successfully.")
     print("Train shape:", X_train_scaled.shape)
     print("Test shape:", X_test_scaled.shape)
     print("Selected features:", len(selected_features))
-
-    print("Saved files:")
-    print("- Data/train_preprocessed.csv")
-    print("- Data/test_preprocessed.csv")
-    print("- Data/melb_preprocessed_full.csv")
+    print("Saved preprocessing information:", INFO_PATH.name)
 
 
 if __name__ == "__main__":
