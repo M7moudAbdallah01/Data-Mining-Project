@@ -1,107 +1,88 @@
 import pandas as pd
 import matplotlib.pyplot as plt
-import seaborn as sns
 from pathlib import Path
 
-
 BASE_DIR = Path(__file__).resolve().parent
-
-DATA_PATH = BASE_DIR / "Data" / "melb_data(Uncleaned).csv"
-
-# show all columns when printing
-pd.set_option('display.float_format', '{:,.2f}'.format)
-pd.set_option('display.max_columns', None)
-
-df = pd.read_csv(DATA_PATH)
-
-print("\n")
-print("\n========== Dataset Head ==========\n")
-print(df.head())
-
-print("\n")
-print("\n========== Dataset Shape ==========\n")
-print(df.shape)
-
-print("\n")
-print("\n========== Dataset Info ==========\n")
-df.info()
+DATA_PATH = BASE_DIR / "Data" / "kc_house_data.csv"
+RESULTS_DIR = BASE_DIR / "Results"
+PLOTS_DIR = RESULTS_DIR / "Plots"
+TARGET = "price"
 
 
-print("\n")
-print("\n==========Dataset Description ==========\n")
-print(df.describe())
+def main():
+    if not DATA_PATH.exists():
+        raise FileNotFoundError(
+            f"Dataset not found: {DATA_PATH}\n"
+            "Place kc_house_data.csv inside the Data folder."
+        )
 
-#=============================================
-# Missing Values Analysis
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
-missing_count = df.isnull().sum()
-missing_percent = (missing_count / len(df) * 100)
+    df = pd.read_csv(DATA_PATH)
 
-missing_table = pd.DataFrame({
-    "Missing Count" : missing_count,
-    "Missing %" : missing_percent.round(2)
-})
-missing_table = missing_table[missing_table['Missing Count'] > 0].sort_values('Missing Count', ascending = False)
+    print("=" * 65)
+    print("HOUSE SALES IN KING COUNTY - DATA EXPLORATION")
+    print("=" * 65)
+    print(f"Rows: {len(df):,}")
+    print(f"Columns: {len(df.columns)}")
+    print("\nFirst five rows:")
+    print(df.head().to_string(index=False))
+    print("\nData types:")
+    print(df.dtypes)
+    print("\nMissing values:")
+    missing = df.isnull().sum()
+    print(missing[missing > 0] if missing.any() else "No missing values.")
+    print("\nDuplicate rows:", df.duplicated().sum())
+    print("\nStatistical summary:")
+    print(df.describe().T.to_string())
 
-print("\n========== Missing Values ==========\n")
-print(missing_table)
+    if TARGET not in df.columns:
+        raise ValueError(f"Target column '{TARGET}' was not found.")
 
-#=============================================
-# Duplicate Analysis
+    print("\nTarget price statistics:")
+    print(df[TARGET].describe())
+    print(f"Price skewness: {df[TARGET].skew():.3f}")
 
+    report_path = RESULTS_DIR / "data_exploration_report.txt"
+    with open(report_path, "w", encoding="utf-8") as report:
+        report.write("HOUSE SALES IN KING COUNTY - DATA EXPLORATION\n")
+        report.write(f"Shape: {df.shape}\n\n")
+        report.write("Data types:\n" + df.dtypes.to_string())
+        report.write("\n\nMissing values:\n" + df.isnull().sum().to_string())
+        report.write("\n\nDuplicate rows:\n" + str(df.duplicated().sum()))
+        report.write("\n\nDescription:\n" + df.describe().T.to_string())
 
-duplicates_count = df.duplicated().sum()
-print("\n========== Duplicates ==========\n")
-print(f"Number of duplicated Rows: {duplicates_count} \n")
+    plt.figure(figsize=(9, 5))
+    plt.hist(df[TARGET], bins=50, edgecolor="black")
+    plt.title("House Price Distribution")
+    plt.xlabel("Price")
+    plt.ylabel("Number of Houses")
+    plt.tight_layout()
+    plt.savefig(PLOTS_DIR / "price_distribution.png", dpi=150)
+    plt.close()
 
+    correlations = (
+        df.select_dtypes(include="number")
+        .corr()[TARGET]
+        .drop(labels=[TARGET], errors="ignore")
+    )
+    correlations = correlations.reindex(
+        correlations.abs().sort_values(ascending=False).index
+    )
+    correlations.to_csv(RESULTS_DIR / "price_correlations.csv", header=["correlation"])
 
-#=============================================
-# Unique Values 
+    plt.figure(figsize=(10, 7))
+    correlations.head(12).sort_values().plot(kind="barh")
+    plt.title("Top Numeric Correlations with Price")
+    plt.xlabel("Correlation")
+    plt.tight_layout()
+    plt.savefig(PLOTS_DIR / "price_correlations.png", dpi=150)
+    plt.close()
 
-unique_values = df.nunique()
-print("\n========== Unique Values ==========\n")
-print(unique_values.to_string())
-
-#=============================================
-# Columns Types 
-
-numeric_cols = df.select_dtypes(include='number').columns
-categorical_cols = df.select_dtypes(exclude='number').columns
-
-print("\n========== Columns Types ==========\n")
-print("Numeric Columns:", numeric_cols.tolist())
-print("Categorical Columns:", categorical_cols.tolist())
-
-
-#=============================================
-# Target Variable Analysis 
-
-print("\n========== Target Variable Analysis ==========\n")
-
-print("\nPrice Statistics:")
-print(df["Price"].describe())
-
-plt.figure(figsize=(10, 5))
-sns.histplot(df["Price"], bins=50, kde=True)
-
-plt.title("Distribution of House Prices")
-plt.xlabel("Price")
-plt.ylabel("Frequency")
-plt.tight_layout()
-plt.show()
-
-
-#=============================================
-# Outliers 
-
-plt.figure(figsize=(10, 5))
-sns.boxplot(x=df["Price"])
-
-plt.title("Price Outliers")
-plt.xlabel("Price")
-plt.tight_layout()
-plt.show()
-
+    print("\nExploration completed successfully.")
+    print("Reports and plots saved in:", RESULTS_DIR)
 
 
-
+if __name__ == "__main__":
+    main()
