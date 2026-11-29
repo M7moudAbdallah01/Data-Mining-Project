@@ -1,88 +1,118 @@
-import pandas as pd
-import numpy as np
+
 import joblib
-
+import numpy as np
+import pandas as pd
 from pathlib import Path
-from sklearn.metrics import mean_squared_error, r2_score
 
+from sklearn.metrics import (
+    mean_absolute_error,
+    mean_squared_error,
+    r2_score
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "Data"
+MODELS_DIR = BASE_DIR / "Models"
 RESULTS_DIR = BASE_DIR / "Results"
+TEST_PATH = DATA_DIR / "test_data.csv"
+INFO_PATH = MODELS_DIR / "preprocessing_info.pkl"
 
-MODEL_PATH = BASE_DIR / "linear_regression_model.pkl"
-DROP_COLS = ["Price", "Price_log"]
-
-
-def calculate_metrics(actual, predicted):
-    mse = mean_squared_error(actual, predicted)
-
-    return {
-        "MSE": mse,
-        "RMSE": np.sqrt(mse),
-        "R2": r2_score(actual, predicted)
-    }
+MODEL_FILES = {
+    "Multiple Linear Regression": "multiple_linear_model.pkl",
+    "Random Forest Regression": "random_forest_model.pkl"
+}
 
 
 def main():
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1) Load preprocessed train and test data.
-    train = pd.read_csv(DATA_DIR / "train_preprocessed.csv")
-    test = pd.read_csv(DATA_DIR / "test_preprocessed.csv")
-
-    # 2) Load the model trained in file 3.
-    if not MODEL_PATH.exists():
-        raise SystemExit(
-            "Model file not found. Run 3_Model_Training.py first."
+    if not TEST_PATH.exists() or not INFO_PATH.exists():
+        raise FileNotFoundError(
+            "Test data or preprocessing_info.pkl is missing. "
+            "Run preprocessing first."
         )
 
-    model = joblib.load(MODEL_PATH)
+    test_df = pd.read_csv(TEST_PATH)
+    preprocessing_info = joblib.load(INFO_PATH)
+    feature_columns = preprocessing_info["feature_columns"]
 
-    # 3) Prepare test features and actual target values.
-    X_test = test.drop(columns=DROP_COLS)
-    y_test_actual = test["Price"]
+    X_test = test_df[feature_columns]
+    y_true = test_df["Price"].to_numpy()
+    y_true_log = test_df["Price_log"].to_numpy()
 
-    # 4) Predict prices and convert back from log scale.
-    predicted_log = model.predict(X_test)
-    predicted_price = np.expm1(predicted_log)
-
-    # 5) Calculate final metrics on the unseen test set.
-    metrics = calculate_metrics(y_test_actual, predicted_price)
-    metrics_df = pd.DataFrame([metrics], index=["Test"])
-
-    print("\n========== Test Evaluation ==========\n")
-    print(metrics_df.to_string(float_format="{:,.4f}".format))
-
-    metrics_df.to_csv(
-        RESULTS_DIR / "evaluation_metrics.csv",
-        index_label="Dataset"
-    )
-
-    # 6) Save actual and predicted prices.
     comparison = pd.DataFrame({
-        "Actual": y_test_actual,
-        "Predicted": predicted_price
+        "Actual": y_true,
+        "Actual_Log": y_true_log
     })
 
-    comparison["Error"] = (
-        comparison["Actual"] - comparison["Predicted"]
+    metric_rows = []
+    loaded_models = {}
+
+    for model_name, filename in MODEL_FILES.items():
+        model_path = MODELS_DIR / filename
+        if not model_path.exists():
+            raise FileNotFoundError(
+                f"{model_path.name} not found. Run 3_Model_Training.py first."
+            )
+
+        model = joblib.load(model_path)
+        loaded_models[model_name] = model
+
+        predicted_log = model.predict(X_test)
+        predicted_price = np.maximum(np.expm1(predicted_log), 0)
+
+        mse = mean_squared_error(y_true, predicted_price)
+        rmse = np.sqrt(mse)
+        mae = mean_absolute_error(y_true, predicted_price)
+        r2 = r2_score(y_true, predicted_price)
+        log_r2 = r2_score(y_true_log, predicted_log)
+
+        safe_name = model_name.lower().replace(" ", "_")
+        comparison[f"{safe_name}_prediction"] = predicted_price
+
+        metric_rows.append({
+            "Model": model_name,
+            "MSE": mse,
+            "RMSE": rmse,
+            "MAE": mae,
+            "R2_Score": r2,
+            "R2_Log_Scale": log_r2
+        })
+
+        print(f"\n{model_name}")
+        print(f"MAE:  ${mae:,.2f}")
+        print(f"RMSE: ${rmse:,.2f}")
+        print(f"R2:   {r2:.4f} ({r2 * 100:.2f}%)")
+        print(f"Log-scale R2: {log_r2:.4f}")
+
+    metrics_df = pd.DataFrame(metric_rows).sort_values(
+        "R2_Score", ascending=False
+    ).reset_index(drop=True)
+
+    metrics_df.to_csv(RESULTS_DIR / "models_comparison.csv", index=False)
+    metrics_df.to_csv(RESULTS_DIR / "evaluation_metrics.csv", index=False)
+    comparison.to_csv(RESULTS_DIR / "actual_vs_predicted.csv", index=False)
+
+    best_name = metrics_df.loc[0, "Model"]
+    joblib.dump(
+        {
+            "best_model_name": best_name,
+            "model_file": MODEL_FILES[best_name],
+            "r2_score": float(metrics_df.loc[0, "R2_Score"]),
+            "feature_columns": feature_columns
+        },
+        MODELS_DIR / "best_model_info.pkl"
     )
 
-    comparison.to_csv(
-        RESULTS_DIR / "actual_vs_predicted.csv",
-        index=False
-    )
+    print("\n" + "=" * 65)
+    print("TWO-MODEL COMPARISON")
+    print("=" * 65)
 
-    print("\n========== Actual vs Predicted (First 10) ==========\n")
-    print(
-        comparison.head(10).to_string(
-            index=False,
-            float_format="{:,.0f}".format
-        )
-    )
+    # Display all numeric values without scientific notation
+    with pd.option_context("display.float_format", "{:,.4f}".format):
+        print(metrics_df.to_string(index=False))
 
-    print("\nEvaluation completed successfully.")
+    print("\nBest model:", best_name)
     print("Results saved in:", RESULTS_DIR)
 
 
