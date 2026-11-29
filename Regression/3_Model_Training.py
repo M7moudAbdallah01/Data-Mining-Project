@@ -9,7 +9,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "Data"
 MODELS_DIR = BASE_DIR / "Models"
 
-TRAIN_PATH = DATA_DIR / "train_preprocessed.csv"
+TRAIN_PATH = DATA_DIR / "train_data.csv"
 INFO_PATH = MODELS_DIR / "preprocessing_info.pkl"
 
 

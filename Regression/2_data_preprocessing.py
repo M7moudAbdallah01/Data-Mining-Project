@@ -111,8 +111,8 @@ def main():
     test_processed["Price"] = np.expm1(y_test.to_numpy())
     test_processed["Price_log"] = y_test.to_numpy()
 
-    train_path = DATA_DIR / "train_preprocessed.csv"
-    test_path = DATA_DIR / "test_preprocessed.csv"
+    train_path = DATA_DIR / "train_data.csv"
+    test_path = DATA_DIR / "test_data.csv"
     train_processed.to_csv(train_path, index=False)
     test_processed.to_csv(test_path, index=False)
 
