@@ -25,6 +25,25 @@ print("\n[1] Dataset loaded successfully!")
 print(f"Rows: {df.shape[0]:,}")
 print(f"Columns: {df.shape[1]}")
 
+#outlier detection 
+invalid_ratings = df[
+    (df["rating"] < 0.5) |
+    (df["rating"] > 5.0)
+]
+
+valid_rating_values = [
+    0.5, 1.0, 1.5, 2.0, 2.5,
+    3.0, 3.5, 4.0, 4.5, 5.0
+]
+
+unexpected_ratings = df[
+    ~df["rating"].isin(valid_rating_values)
+]
+
+print("\nOUTLIER DETECTION")
+print("Invalid ratings:", len(invalid_ratings))
+print("Unexpected rating values:", len(unexpected_ratings))
+print("No valid ratings were removed as outliers.")
 
 # Dataset Information
 
@@ -130,7 +149,6 @@ df.to_csv(OUTPUT_PATH, index=False)
 print("\n[9] Cleaned Dataset Saved Successfully!")
 print(f"Output file: {OUTPUT_PATH}")
 print("\n" + "=" * 60)
-
 print("=" * 60)
 print(f"Final Rows: {len(df):,}")
 print(f"Final Columns: {len(df.columns)}")
