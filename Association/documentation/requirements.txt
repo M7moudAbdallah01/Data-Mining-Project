@@ -1,0 +1,7 @@
+pandas
+apyori
+scikit-learn
+matplotlib
+seaborn
+networkx
+jupyter
