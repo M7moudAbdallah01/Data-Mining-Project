@@ -127,7 +127,13 @@ json.dump(new_user, open(REC_DIR / "new_user_input.json", "w", encoding="utf-8")
 # ---------------------------------------------------------------- hold-out evaluation (parts C/E/F)
 print("\n" + "=" * 55 + "\nSTEP 3: Hold-out evaluation on test users\n" + "=" * 55)
 rng = random.Random(SEED)
-popularity = pd.Series([m for t in train for m in t]).value_counts()  # baseline: most popular movies
+popularity_counts = pd.Series([m for t in train for m in t]).value_counts()
+# Sort ties by movie name so baseline results are reproducible across runs.
+popularity = sorted(
+    popularity_counts.items(),
+    key=lambda item: (-item[1], item[0]),
+)
+popularity_items = [movie for movie, _ in popularity]
 
 rows = []
 for i, basket in enumerate(test):
@@ -137,7 +143,7 @@ for i, basket in enumerate(test):
     rng.shuffle(movies)
     n_hide = max(1, int(len(movies) * HIDE_FRAC))
     hidden, visible = set(movies[:n_hide]), set(movies[n_hide:])
-    base_rank = [m for m in popularity.index if m not in visible]
+    base_rank = [m for m in popularity_items if m not in visible]
     row = {"test_user_index": i, "n_visible": len(visible), "n_hidden": n_hide}
     for k in KS:
         rec = {m for m, _, _ in recommend(visible, top_n=k)}
@@ -159,7 +165,9 @@ for k in KS:
 summary = pd.Series(summary)
 print(summary.round(4).to_string())
 per_user.to_csv(REC_DIR / "test_user_evaluation.csv", index=False)
-summary.to_csv(REC_DIR / "evaluation_summary.csv", header=["value"])
+summary.rename_axis("metric").to_frame("value").to_csv(
+    REC_DIR / "evaluation_summary.csv"
+)
 
 print("\nRule metrics (support / confidence / lift):")
 print(rules_df[["support", "confidence", "lift"]].describe().loc[["count", "mean", "min", "max"]].round(3))
@@ -217,12 +225,28 @@ for ax, metric in zip(axes, ["precision", "recall"]):
     ax.set_title(f"{metric.capitalize()}@k"); ax.legend()
 save_fig("precision_recall_at_k.png")
 
-jit = per_user["n_hidden"] + pd.Series([rng.uniform(-.2, .2) for _ in range(len(per_user))])
-plt.scatter(jit, per_user["hits@10"], alpha=0.5)
-mx = max(per_user["n_hidden"].max(), 1)
-plt.plot([0, mx], [0, mx], "r--", label="perfect: every hidden movie found")
-plt.xlabel("Actual hidden liked movies"); plt.ylabel("Correctly predicted in top-10")
-plt.title("Predicted vs actual per test user"); plt.legend()
+hidden_counts = per_user["n_hidden"]
+hits_at_10 = per_user["hits@10"]
+jittered_hidden = hidden_counts + pd.Series(
+    [rng.uniform(-0.2, 0.2) for _ in range(len(per_user))],
+    index=per_user.index,
+)
+
+plt.figure(figsize=(8, 5))
+plt.scatter(jittered_hidden, hits_at_10, alpha=0.5)
+max_hidden = max(int(hidden_counts.max()), 1)
+reference_x = list(range(max_hidden + 1))
+maximum_possible_hits = [min(count, 10) for count in reference_x]
+plt.plot(
+    reference_x,
+    maximum_possible_hits,
+    "r--",
+    label="Maximum possible hits@10",
+)
+plt.xlabel("Hidden liked movies per user")
+plt.ylabel("Correct recommendations among top 10")
+plt.title("Hidden liked movies vs correct top-10 recommendations")
+plt.legend()
 save_fig("predicted_vs_actual.png")
 
 print("\n" + "=" * 55 + "\nEVALUATION & RECOMMENDATIONS COMPLETED!\n" + "=" * 55)
