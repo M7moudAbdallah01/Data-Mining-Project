@@ -1,9 +1,9 @@
-Feature,Outlier_Count
-age,0
-cigsPerDay,12
-totChol,56
-sysBP,126
-diaBP,77
-BMI,97
-heartRate,76
-glucose,188
+Feature,Outlier Count,Lower Bound,Upper Bound
+age,0,21.0,77.0
+cigsPerDay,12,-30.0,50.0
+totChol,56,120.5,348.5
+sysBP,126,76.5,184.5
+diaBP,77,52.5,112.5
+BMI,97,15.62,35.49
+heartRate,76,45.5,105.5
+glucose,188,47.0,111.0
