@@ -16,3 +16,13 @@ precision@20,0.11352459016393443
 recall@20,0.2012977951286909
 baseline_precision@20,0.08032786885245902
 baseline_recall@20,0.13365994538917042
+first_k_hit_rate_ge_90pct,69.0
+hit_rate_at_first_90pct,0.9016393442622951
+precision_at_first_90pct,0.0672368733665954
+recall_at_first_90pct,0.3694640104710566
+max_precision,0.30327868852459017
+k_at_max_precision,1.0
+max_recall,0.5153025900656689
+k_at_max_recall,245.0
+max_hit_rate,0.9262295081967213
+k_at_max_hit_rate,125.0

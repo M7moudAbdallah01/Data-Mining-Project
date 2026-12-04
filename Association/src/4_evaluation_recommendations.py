@@ -72,7 +72,7 @@ compiled = [
 
 # ---------------------------------------------------------------- recommender (part D)
 def recommend(liked, top_n=10, rank_by=None):
-    """Fire every rule whose antecedent is inside the liked set; rank unseen consequents."""
+    """Fire matching rules and rank unseen consequents; top_n=None returns all."""
     rank_by = rank_by or RANK_BY
     liked = set(liked)
     scores = {}
@@ -83,7 +83,8 @@ def recommend(liked, top_n=10, rank_by=None):
                 if m not in scores or key > scores[m][0]:
                     scores[m] = (key, conf, lift)
     ranked = sorted(scores.items(), key=lambda kv: kv[1][0], reverse=True)
-    return [(m, c, l) for m, (_, c, l) in ranked[:top_n]]
+    results = [(m, c, l) for m, (_, c, l) in ranked]
+    return results if top_n is None else results[:top_n]
 
 
 print("\n" + "=" * 55 + "\nSTEP 2: Recommendations for a new user (part D)\n" + "=" * 55)
@@ -136,6 +137,7 @@ popularity = sorted(
 popularity_items = [movie for movie, _ in popularity]
 
 rows = []
+evaluation_records = []
 for i, basket in enumerate(test):
     movies = list(basket)
     if len(movies) < MIN_BASKET:
@@ -144,14 +146,52 @@ for i, basket in enumerate(test):
     n_hide = max(1, int(len(movies) * HIDE_FRAC))
     hidden, visible = set(movies[:n_hide]), set(movies[n_hide:])
     base_rank = [m for m in popularity_items if m not in visible]
+    ranked = recommend(visible, top_n=None)
+    ranked_items = [m for m, _, _ in ranked]
     row = {"test_user_index": i, "n_visible": len(visible), "n_hidden": n_hide}
     for k in KS:
-        rec = {m for m, _, _ in recommend(visible, top_n=k)}
+        rec = set(ranked_items[:k])
         row[f"n_rec@{k}"] = len(rec)
         row[f"hits@{k}"] = len(rec & hidden)
         row[f"base_hits@{k}"] = len(set(base_rank[:k]) & hidden)
     rows.append(row)
+    evaluation_records.append({"hidden": hidden, "ranked": ranked_items, "base_rank": base_rank})
 per_user = pd.DataFrame(rows)
+
+# Evaluate every K supported by the longest association-rule recommendation list.
+# This identifies the first K that reaches a target and the best attainable values.
+max_eval_k = max((len(record["ranked"]) for record in evaluation_records), default=1)
+curve_rows = []
+for k in range(1, max_eval_k + 1):
+    hits_per_user = []
+    baseline_hits_per_user = []
+    recalls = []
+    baseline_recalls = []
+    for record in evaluation_records:
+        hidden = record["hidden"]
+        hits = len(set(record["ranked"][:k]) & hidden)
+        baseline_hits = len(set(record["base_rank"][:k]) & hidden)
+        hits_per_user.append(hits)
+        baseline_hits_per_user.append(baseline_hits)
+        recalls.append(hits / len(hidden))
+        baseline_recalls.append(baseline_hits / len(hidden))
+    n_users = len(evaluation_records)
+    curve_rows.append({
+        "k": k,
+        "hit_rate": sum(hits > 0 for hits in hits_per_user) / n_users,
+        "precision": sum(hits_per_user) / (n_users * k),
+        "recall": sum(recalls) / n_users,
+        "baseline_hit_rate": sum(hits > 0 for hits in baseline_hits_per_user) / n_users,
+        "baseline_precision": sum(baseline_hits_per_user) / (n_users * k),
+        "baseline_recall": sum(baseline_recalls) / n_users,
+    })
+metric_curve = pd.DataFrame(curve_rows)
+metric_curve.to_csv(REC_DIR / "evaluation_curve.csv", index=False)
+
+first_hit_90 = metric_curve.loc[metric_curve["hit_rate"] >= 0.90].head(1)
+max_precision_row = metric_curve.loc[metric_curve["precision"].idxmax()]
+max_recall_row = metric_curve.loc[metric_curve["recall"].idxmax()]
+max_hit_row = metric_curve.loc[metric_curve["hit_rate"].idxmax()]
 
 summary = {"test_users_evaluated": len(per_user),
            "users_with_any_recommendation": (per_user["n_rec@10"] > 0).mean()}
@@ -162,6 +202,16 @@ for k in KS:
     summary[f"recall@{k}"] = (per_user[f"hits@{k}"] / per_user["n_hidden"]).mean()
     summary[f"baseline_precision@{k}"] = per_user[f"base_hits@{k}"].sum() / (n * k)
     summary[f"baseline_recall@{k}"] = (per_user[f"base_hits@{k}"] / per_user["n_hidden"]).mean()
+summary["first_k_hit_rate_ge_90pct"] = int(first_hit_90.iloc[0]["k"]) if not first_hit_90.empty else None
+summary["hit_rate_at_first_90pct"] = float(first_hit_90.iloc[0]["hit_rate"]) if not first_hit_90.empty else None
+summary["precision_at_first_90pct"] = float(first_hit_90.iloc[0]["precision"]) if not first_hit_90.empty else None
+summary["recall_at_first_90pct"] = float(first_hit_90.iloc[0]["recall"]) if not first_hit_90.empty else None
+summary["max_precision"] = float(max_precision_row["precision"])
+summary["k_at_max_precision"] = int(max_precision_row["k"])
+summary["max_recall"] = float(max_recall_row["recall"])
+summary["k_at_max_recall"] = int(max_recall_row["k"])
+summary["max_hit_rate"] = float(max_hit_row["hit_rate"])
+summary["k_at_max_hit_rate"] = int(max_hit_row["k"])
 summary = pd.Series(summary)
 print(summary.round(4).to_string())
 per_user.to_csv(REC_DIR / "test_user_evaluation.csv", index=False)
@@ -171,6 +221,16 @@ summary.rename_axis("metric").to_frame("value").to_csv(
 
 print("\nRule metrics (support / confidence / lift):")
 print(rules_df[["support", "confidence", "lift"]].describe().loc[["count", "mean", "min", "max"]].round(3))
+print("\n90% target assessment:")
+if not first_hit_90.empty:
+    print(f"Hit rate first reaches 90% at k={int(first_hit_90.iloc[0]['k'])}: "
+          f"hit rate={first_hit_90.iloc[0]['hit_rate']:.3f}, "
+          f"precision={first_hit_90.iloc[0]['precision']:.3f}, "
+          f"recall={first_hit_90.iloc[0]['recall']:.3f}")
+else:
+    print("Hit rate does not reach 90% in the evaluated range.")
+print(f"Maximum recall: {max_recall_row['recall']:.3f} at k={int(max_recall_row['k'])}")
+print(f"Maximum precision: {max_precision_row['precision']:.3f} at k={int(max_precision_row['k'])}")
 
 # ---------------------------------------------------------------- visualizations (part G + E)
 print("\n" + "=" * 55 + "\nSTEP 4: Visualizations\n" + "=" * 55)
@@ -224,6 +284,44 @@ for ax, metric in zip(axes, ["precision", "recall"]):
     ax.set_xticks(list(x)); ax.set_xticklabels([f"k={k}" for k in KS])
     ax.set_title(f"{metric.capitalize()}@k"); ax.legend()
 save_fig("precision_recall_at_k.png")
+
+# Extended curves make the metric trade-offs and 90% targets visible.
+fig, axes = plt.subplots(1, 3, figsize=(16, 4.8))
+for ax, metric, title in zip(
+    axes,
+    ["hit_rate", "recall", "precision"],
+    ["Hit rate@k", "Recall@k", "Precision@k"],
+):
+    ax.plot(metric_curve["k"], metric_curve[metric], label="Association rules", linewidth=2)
+    ax.plot(metric_curve["k"], metric_curve[f"baseline_{metric}"],
+            label="Popularity baseline", linewidth=1.6, alpha=0.85)
+    ax.axhline(0.90, color="gray", linestyle="--", linewidth=1, label="90% target")
+    ax.set_title(title)
+    ax.set_xlabel("Number of recommendations (k)")
+    ax.set_ylabel("Score")
+    ax.set_ylim(0, 1.02)
+    ax.grid(alpha=0.25)
+    if metric == "hit_rate" and not first_hit_90.empty:
+        k_hit = int(first_hit_90.iloc[0]["k"])
+        value_hit = float(first_hit_90.iloc[0]["hit_rate"])
+        ax.scatter([k_hit], [value_hit], zorder=4)
+        ax.annotate(f"90% first reached\nk={k_hit}", (k_hit, value_hit),
+                    xytext=(8, -34), textcoords="offset points", fontsize=8)
+    elif metric == "recall":
+        ax.annotate(f"Max: {max_recall_row['recall']:.1%} at k={int(max_recall_row['k'])}",
+                    xy=(int(max_recall_row["k"]), float(max_recall_row["recall"])),
+                    xytext=(-115, 18), textcoords="offset points", fontsize=8,
+                    arrowprops={"arrowstyle": "->", "lw": 0.8})
+    elif metric == "precision":
+        ax.scatter([int(max_precision_row["k"])], [float(max_precision_row["precision"])], zorder=4)
+        ax.annotate(f"Max: {max_precision_row['precision']:.1%} at k={int(max_precision_row['k'])}",
+                    xy=(int(max_precision_row["k"]), float(max_precision_row["precision"])),
+                    xytext=(22, 20), textcoords="offset points", fontsize=8,
+                    arrowprops={"arrowstyle": "->", "lw": 0.8})
+axes[0].legend(fontsize=8, loc="lower right")
+fig.suptitle("Recommendation metrics across k (90% target shown)")
+fig.tight_layout()
+save_fig("metrics_vs_k.png")
 
 hidden_counts = per_user["n_hidden"]
 hits_at_10 = per_user["hits@10"]
