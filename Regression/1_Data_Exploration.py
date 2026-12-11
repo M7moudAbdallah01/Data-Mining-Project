@@ -1,4 +1,3 @@
-
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.ticker import StrMethodFormatter
@@ -71,9 +70,15 @@ def main():
     print(f"Duplicate Rows: {df.duplicated().sum():,}")
 
     # 7. Statistical Summary
+    # Exclude ID and ZIP Code from statistical analysis
+    analysis_df = df.drop(
+        columns=["id", "zipcode"],
+        errors="ignore"
+    )
+
     print_section("STATISTICAL SUMMARY")
 
-    print(df.describe().T.to_string(
+    print(analysis_df.describe().T.to_string(
         float_format=lambda x: f"{x:,.2f}"
     ))
 
@@ -85,6 +90,27 @@ def main():
     print(f"Average Price : ${df[TARGET].mean():,.2f}")
     print(f"Median Price  : ${df[TARGET].median():,.2f}")
     print(f"Price Skewness: {df[TARGET].skew():.3f}")
+
+    # 8.1 Outlier Detection using IQR
+    numeric_df = analysis_df.select_dtypes(include="number")
+
+    q1 = numeric_df.quantile(0.25)
+    q3 = numeric_df.quantile(0.75)
+    iqr = q3 - q1
+
+    outlier_counts = (
+        (numeric_df < (q1 - 1.5 * iqr)) |
+        (numeric_df > (q3 + 1.5 * iqr))
+    ).sum()
+
+    print_section("IQR OUTLIER COUNTS")
+
+    print(
+        outlier_counts
+        .sort_values(ascending=False)
+        .head(12)
+        .to_string()
+    )
 
     # 9. Price Distribution
     plt.figure(figsize=(10, 6))
@@ -112,7 +138,7 @@ def main():
 
     # 10. Correlation Analysis
     correlations = (
-        df.select_dtypes(include="number")
+        analysis_df.select_dtypes(include="number")
         .corr()[TARGET]
         .drop(TARGET)
         .sort_values(key=abs, ascending=False)
