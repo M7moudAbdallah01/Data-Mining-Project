@@ -2,7 +2,7 @@
 
 Data Mining project — Association Rules (Task 3).
 
-This project uses association rule mining to recommend movies based on movies a user has already liked. It mines relationships between movies in users' baskets, then evaluates recommendations against movies held out from test users.
+This project uses association rule mining to recommend movies based on movies a user has already liked. It mines relationships between movies in users' baskets, generates recommendation candidates from matching rules, and evaluates those recommendations against movies hidden from test users.
 
 ## Dataset
 
@@ -26,7 +26,7 @@ To generate recommendations for a new user, provide movies they have liked:
 python src/4_evaluation_recommendations.py --movies "2948 - From Russia with Love (1963)"
 ```
 
-The walkthrough for parts A–G is in `notebooks/association_rules.ipynb` and requires Jupyter Notebook.
+The walkthrough for parts A–G is in `notebooks/association_rules.ipynb`. Run the scripts above before opening the notebook so its saved data and visualizations are available.
 
 ## Task mapping
 
@@ -34,7 +34,7 @@ The walkthrough for parts A–G is in `notebooks/association_rules.ipynb` and re
 |---|---|
 | A. Dataset | MovieLens data in `dataset/` |
 | B. Preprocessing and transactions | `src/1_eda_preprocessing.py`, `src/2_transactions_basket.py` |
-| C. Train/test split | `src/2_transactions_basket.py` — 80/20 split by user, seed 42; rules are mined using training users only |
+| C. Train/test split | `src/2_transactions_basket.py` — 80/20 split by user; seed 42; rules are mined using training users only |
 | D. Recommendations for a new user | `src/4_evaluation_recommendations.py`, `outputs/recommendations/new_user_recommendations.csv` |
 | E. Predicted vs. actual results | `outputs/visualizations/predicted_vs_actual.png`, `precision_recall_at_k.png`, `metrics_vs_k.png` |
 | F. Evaluation metrics | Support, confidence, and lift in `outputs/association_rules/`; hit rate, precision@k, and recall@k in `outputs/recommendations/` |
@@ -67,9 +67,17 @@ The maximum itemset length is set to 2, so the mined relationships are between p
 
 A rule is activated when all movies in its antecedent are present in the user's liked-movie basket. Movies in the rule's consequent that the user has not already liked become recommendation candidates.
 
-- For the **new-user demonstration**, candidates are ranked by lift, then confidence.
-- For the **held-out evaluation**, candidates are ranked by confidence, then lift.
-- The popularity baseline recommends the most-liked movies in the training data. Ties are broken alphabetically to keep the results reproducible.
+Each activated rule contributes a ranking score of:
+
+\[
+\text{rule score} = \text{confidence} \times \text{lift}
+\]
+
+When multiple activated rules recommend the same movie, their scores are **summed**. Candidates are sorted by this cumulative score, with the strongest individual rule score used as a tie-breaker. This rewards candidates supported by multiple matching rules.
+
+The same ranking method is used for the new-user demonstration and the held-out evaluation. In `new_user_recommendations.csv`, `ranking_score` is the cumulative score; `best_rule_confidence` and `best_rule_lift` describe the strongest single contributing rule.
+
+The popularity baseline recommends the most-liked movies in the training data. Ties are broken alphabetically to keep the results reproducible.
 
 ## Evaluation procedure and metrics
 
@@ -83,43 +91,28 @@ The metrics describe different aspects of recommendation quality:
 - **Precision@k:** the total number of correct recommendations across users divided by the total number of recommendation slots (`number of users × k`).
 - **Recall@k:** the average, across users, of the proportion of each user's held-out movies that appear in their top-k recommendations.
 
-The evaluation script calculates these metrics for every k from 1 through the length of the longest association-rule recommendation list. The full results are saved in `outputs/recommendations/evaluation_curve.csv`; the aggregate summary is saved in `evaluation_summary.csv`.
+The evaluation curve is reported for **k = 1 through k = 90**. This cutoff keeps the comparison focused on recommendation lists of a manageable size; it is a reporting choice, not a target. Performance beyond k = 90 is outside the reported comparison, so these results should not be interpreted as showing that the association rules remain ahead of the baseline for very long recommendation lists. The full curve for this range is saved in `outputs/recommendations/evaluation_curve.csv`.
 
 ## Results
 
 ### Association rules compared with the popularity baseline
 
-The following table shows selected k values from the evaluation. All values are percentages.
+The table shows selected cutoffs from the reported range. All values are percentages.
 
 | k | Hit rate (rules) | Hit rate (baseline) | Precision (rules) | Precision (baseline) | Recall (rules) | Recall (baseline) |
 |---:|---:|---:|---:|---:|---:|---:|
-| 5 | 61.48% | 45.90% | 20.16% | 13.11% | 9.87% | 6.32% |
-| 10 | 67.21% | 53.28% | 14.59% | 10.08% | 13.31% | 8.99% |
-| 20 | 77.87% | 63.93% | 11.35% | 8.03% | 20.13% | 13.37% |
+| 5 | 65.57% | 45.90% | 19.84% | 13.11% | 10.72% | 6.32% |
+| 10 | **72.13%** | 53.28% | **15.98%** | 10.08% | **15.57%** | 8.99% |
+| 20 | 78.69% | 63.93% | 11.76% | 8.03% | 20.31% | 13.37% |
+| 90 | 91.80% | 87.70% | 5.85% | 4.48% | 41.53% | 32.19% |
 
-At these three cutoffs, the association-rule recommender performs better than the popularity baseline on all three reported metrics.
+At k = 10, the association-rule recommender performs better than the popularity baseline on all three metrics. It also remains ahead of the baseline at k = 90. Precision decreases as k increases because the longer lists include more recommendations that are not in the held-out set, while recall generally rises as more candidates are considered.
 
-### How the metrics change with k
+### Metric values within the reported range
 
-The metrics move differently as more recommendations are included:
+Within k = 1–90, the highest hit rate is **91.80% at k = 79**, the highest precision is **27.05% at k = 1**, and the highest recall is **41.53% at k = 90**. These are observed results within the reported range, not project targets or claims about values beyond k = 90.
 
-- **Hit rate increases** as users have more opportunities to receive at least one relevant movie.
-- **Recall increases** as the longer list can contain a larger share of each user's held-out movies.
-- **Precision generally decreases** because additional recommendations include more movies that are not in the held-out set.
-
-Across the full evaluated k range, the association-rule recommender has the following observed values:
-
-| Metric | Observed result | Interpretation |
-|---|---:|---|
-| Highest hit rate | **92.62% at k = 125** | This is the maximum hit rate in the evaluated range. |
-| Highest precision | **30.33% at k = 1** | Precision is highest for the shortest recommendation list. |
-| Highest recall | **51.53% at k = 245** | This is the maximum recall in the evaluated range. |
-
-As one point on the curve, hit rate first exceeds 90% at **k = 69** (90.16%). At that same k, precision is 6.72% and recall is 36.95%. The 90% value is simply an observation from the metric curve; it was not used as a project objective or as a model-optimization target.
-
-The three metrics should not be treated as interchangeable. A high hit rate means that many users receive at least one relevant recommendation; it does not mean that most recommendations are relevant (precision), or that most of each user's hidden relevant movies were retrieved (recall).
-
-The popularity baseline also remains useful context at larger k. For example, at k = 245 its hit rate is 94.26% and recall is 51.80%, compared with 92.62% and 51.53% for the association rules. At that k, association rules have slightly higher precision: 3.05% compared with 2.77% for the baseline.
+Hit rate, precision, and recall should not be treated as interchangeable. A high hit rate means that many users receive at least one relevant recommendation; it does not mean that most recommendations are relevant (precision), or that most of each user's hidden relevant movies were retrieved (recall).
 
 ### Association rule summary
 
@@ -129,8 +122,11 @@ The mining step produced **33,535 association rules**. Across these rules, mean 
 
 - `outputs/association_rules/association_rules.csv` — mined association rules.
 - `outputs/association_rules/frequent_itemsets.csv` — frequent itemsets.
-- `outputs/recommendations/new_user_recommendations.csv` — recommendations for the example or supplied new user.
+- `outputs/recommendations/new_user_recommendations.csv` — recommendations for the example or supplied new user, including cumulative ranking scores.
+- `outputs/recommendations/new_user_input.json` — liked movies used for the latest new-user demonstration.
 - `outputs/recommendations/test_user_evaluation.csv` — per-user held-out evaluation data.
-- `outputs/recommendations/evaluation_summary.csv` — summary metrics at k = 5, 10, and 20, plus curve extrema.
-- `outputs/recommendations/evaluation_curve.csv` — metric values across the full k range for both the association-rule recommender and popularity baseline.
-- `outputs/visualizations/` — charts for the dataset, mined rules, recommendations, and evaluation metrics.
+- `outputs/recommendations/evaluation_summary.csv` — summary metrics at k = 5, 10, 20, and 90, plus extrema within k = 1–90.
+- `outputs/recommendations/evaluation_curve.csv` — hit rate, precision, and recall across k = 1–90 for both recommenders.
+- `outputs/visualizations/metrics_vs_k.png` — metric curves for association rules and popularity baseline, through k = 90.
+- `outputs/visualizations/precision_recall_at_k.png` — selected-cutoff comparison.
+- `outputs/visualizations/` — remaining charts for the dataset and mined association rules.
