@@ -238,6 +238,8 @@ rule_summary = pd.DataFrame({
         "mean_support": df["support"].mean(),
         "mean_confidence": df["confidence"].mean(),
         "mean_lift": df["lift"].mean(),
+        "min_lift": df["lift"].min(),
+        "median_lift": df["lift"].median(),
         "max_lift": df["lift"].max(),
     }
     for algo, df in rules.items()
@@ -265,8 +267,8 @@ plt.title("Most liked movies (train users)"); plt.xlabel("Users who liked it")
 save_fig("top_movies.png")
 
 # rule statistics side by side
-fig, axes = plt.subplots(1, 4, figsize=(16, 4))
-for ax, stat in zip(axes, ["rules", "mean_support", "mean_confidence", "mean_lift"]):
+fig, axes = plt.subplots(2, 4, figsize=(16, 8))
+for ax, stat in zip(axes.flat, rule_summary.index):
     bars = ax.bar(["Apriori", "FP-Growth"], rule_summary.loc[stat, list(rules)],
                   color=[COLORS[a] for a in rules])
     ax.bar_label(bars, fmt="%.0f" if stat == "rules" else "%.3f")
@@ -342,21 +344,23 @@ axes[0].legend(fontsize=8, loc="lower right")
 fig.suptitle("Apriori vs FP-Growth across k")
 save_fig("metrics_vs_k.png")
 
+# predicted vs actual: average counts per test user
 first_k = KS[0]
-hidden_counts = per_user["n_hidden"]
-jittered_hidden = hidden_counts + pd.Series(
-    [rng.uniform(-0.2, 0.2) for _ in range(len(per_user))], index=per_user.index
-)
-reference_x = list(range(int(hidden_counts.max()) + 1))
-fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True, sharey=True)
-for ax, algo in zip(axes, rules):
-    ax.scatter(jittered_hidden, per_user[f"{algo}_hits@{first_k}"], alpha=0.5, color=COLORS[algo])
-    ax.plot(reference_x, [min(c, first_k) for c in reference_x], "r--",
-            label=f"Maximum possible hits@{first_k}")
-    ax.set_title(LABELS[algo])
-    ax.set_xlabel("Hidden liked movies per user")
-    ax.set_ylabel(f"Correct recommendations in top {first_k}")
-    ax.legend()
+categories = ["Actually liked\n(hidden)", "Recommended", "Correct", "Incorrect"]
+w = 0.38
+plt.figure(figsize=(10, 5.5))
+for offset, algo in zip((-w / 2, w / 2), rules):
+    recommended = per_user[f"{algo}_n_rec@{first_k}"]
+    correct = per_user[f"{algo}_hits@{first_k}"]
+    values = [per_user["n_hidden"].mean(), recommended.mean(), correct.mean(), (recommended - correct).mean()]
+    bars = plt.bar([i + offset for i in range(len(categories))], values, w,
+                   label=LABELS[algo], color=COLORS[algo])
+    plt.bar_label(bars, fmt="%.2f", fontsize=9)
+plt.xticks(range(len(categories)), categories)
+plt.ylabel("Average movies per test user")
+plt.title(f"Predicted vs actual (top {first_k} recommendations)")
+plt.margins(y=0.12)
+plt.legend()
 save_fig("predicted_vs_actual.png")
 
 print("\n" + "=" * 55 + "\nEVALUATION & RECOMMENDATIONS COMPLETED!\n" + "=" * 55)

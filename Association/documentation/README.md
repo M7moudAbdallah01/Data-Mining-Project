@@ -129,6 +129,8 @@ Metrics are compared at k = 15, 20, 50, 70 and 90. The evaluation curve is repor
 | Mean support | 0.036 | 0.049 |
 | Mean confidence | 0.481 | 0.423 |
 | Mean lift | 3.152 | 2.629 |
+| Minimum lift | 1.200 | 1.200 |
+| Median lift | 2.706 | 2.393 |
 | Maximum lift | 21.644 | 15.584 |
 
 FP-Growth's higher support threshold keeps more common pairs (higher mean support) and drops rarer ones, including many high-lift pairs. Its lower confidence threshold lowers the mean confidence.
