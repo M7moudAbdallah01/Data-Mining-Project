@@ -178,12 +178,14 @@ def main():
 
     train_processed.to_csv(
         train_path,
-        index=False
+        index=False,
+        float_format="%.10f"
     )
 
     test_processed.to_csv(
         test_path,
-        index=False
+        index=False,
+        float_format="%.10f"
     )
 
     # 9. Save Preprocessing Information
