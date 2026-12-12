@@ -1,5 +1,8 @@
 """
-Step 4: recommendations (part D), hold-out evaluation (parts C/E/F) and visualizations (part G).
+Step 4: compare Apriori and FP-Growth rules: recommendations (part D), hold-out
+evaluation (parts C/E/F) and visualizations (part G).
+
+Needs the outputs of both 3_apriori_rule_mining.py and 03_fpgrowth_rule_mining.py.
 
 Run:  python src/4_evaluation_recommendations.py
 Predict for a new user:
@@ -19,13 +22,23 @@ import seaborn as sns
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PROCESSED = BASE_DIR / "outputs" / "processed_data"
-RULES_FILE = BASE_DIR / "outputs" / "association_rules" / "association_rules.csv"
+RULE_FILES = {
+    "apriori": BASE_DIR / "outputs" / "association_rules" / "association_rules.csv",
+    "fpgrowth": BASE_DIR / "outputs" / "fpgrowth_rules" / "association_rules.csv",
+}
+LABELS = {
+    "apriori": "Apriori (sup 0.02, conf 0.30)",
+    "fpgrowth": "FP-Growth (sup 0.03, conf 0.20)",
+    "baseline": "Popularity baseline",
+}
+COLORS = {"apriori": "tab:blue", "fpgrowth": "tab:orange", "baseline": "tab:gray"}
+METRICS = {"hit_rate": "Hit rate", "precision": "Precision", "recall": "Recall"}
 REC_DIR = BASE_DIR / "outputs" / "recommendations"
 VIS_DIR = BASE_DIR / "outputs" / "visualizations"
 REC_DIR.mkdir(parents=True, exist_ok=True)
 VIS_DIR.mkdir(parents=True, exist_ok=True)
 
-KS = [5, 10, 20, 90]
+KS = [15, 20, 50, 70, 90]
 MAX_EVAL_K = 90       # report curves for practical recommendation lists up to 90 movies
 HIDE_FRAC = 0.20      # share of each test user's liked movies that is hidden
 MIN_BASKET = 5        # test users with fewer liked movies are skipped
@@ -58,26 +71,30 @@ def save_fig(filename):
 
 # ---------------------------------------------------------------- load
 print("=" * 55 + "\nSTEP 1: Loading data\n" + "=" * 55)
-rules_df = pd.read_csv(RULES_FILE)
+rules = {algo: pd.read_csv(path) for algo, path in RULE_FILES.items()}
 train = json.load(open(PROCESSED / "train_transactions.json", encoding="utf-8"))
 test = json.load(open(PROCESSED / "test_transactions.json", encoding="utf-8"))
 cleaned = pd.read_csv(PROCESSED / "movie_cleaned.csv")
-print(f"Rules: {len(rules_df)} | train users: {len(train)} | test users: {len(test)}")
+print(f"Train users: {len(train)} | test users: {len(test)}")
+for algo, df in rules.items():
+    print(f"{LABELS[algo]}: {len(df)} rules")
 
-compiled = [
-    (set(a.split(SEP)), set(c.split(SEP)), conf, lift)
-    for a, c, conf, lift in zip(rules_df["antecedents"], rules_df["consequents"],
-                                rules_df["confidence"], rules_df["lift"])
-]
+compiled = {
+    algo: [
+        (set(a.split(SEP)), set(c.split(SEP)), conf, lift)
+        for a, c, conf, lift in zip(df["antecedents"], df["consequents"], df["confidence"], df["lift"])
+    ]
+    for algo, df in rules.items()
+}
 
 
 # ---------------------------------------------------------------- recommender (part D)
-def recommend(liked, top_n=10, rank_by=None):
+def recommend(algo, liked, top_n=15, rank_by=None):
     """Recommend unseen consequents, summing confidence × lift across matching rules."""
     rank_by = rank_by or RANK_BY
     liked = set(liked)
     scores = {}
-    for ante, cons, conf, lift in compiled:
+    for ante, cons, conf, lift in compiled[algo]:
         if ante <= liked:
             for movie in cons - liked:
                 rule_score = conf * lift if rank_by == "confidence_lift" else (lift if rank_by == "lift" else conf)
@@ -107,7 +124,7 @@ def recommend(liked, top_n=10, rank_by=None):
 
 print("\n" + "=" * 55 + "\nSTEP 2: Recommendations for a new user (part D)\n" + "=" * 55)
 all_items = sorted({m for t in train + test for m in t})
-antecedent_items = {m for a, _, _, _ in compiled for m in a}
+antecedent_items = {m for c in compiled.values() for a, _, _, _ in c for m in a}
 
 
 def resolve(text):
@@ -127,23 +144,27 @@ if args.movies:
         if item is None:
             print(f"  ! not found in the liked-movie data (check spelling/year): {text}")
         elif item not in antecedent_items:
-            print(f"  ! found, but too rare to appear in any rule (support < MIN_SUPPORT): {item}")
+            print(f"  ! found, but too rare to appear in any rule (below both support thresholds): {item}")
             new_user.append(item)
         else:
             new_user.append(item)
-else:  # default demo: antecedents of the 3 strongest rules
-    new_user = sorted({m for a, _, _, _ in compiled[:3] for m in a})
+else:  # default demo: antecedents of the 3 strongest FP-Growth rules (both models can fire on these)
+    new_user = sorted({m for a, _, _, _ in compiled["fpgrowth"][:3] for m in a})
 print("New user liked:")
 for m in new_user:
     print("  -", m)
-recs = recommend(new_user, top_n=10, rank_by=DEMO_RANK_BY)
-recs_df = pd.DataFrame(
-    recs,
-    columns=["recommended_movie", "ranking_score", "best_rule_confidence", "best_rule_lift"],
-)
-print("\nRecommended:" if recs else "\nNo rule matches these movies.")
-print(recs_df.to_string(index=False))
-recs_df.to_csv(REC_DIR / "new_user_recommendations.csv", index=False)
+demo = []
+for algo in rules:
+    recs_df = pd.DataFrame(
+        recommend(algo, new_user, top_n=15, rank_by=DEMO_RANK_BY),
+        columns=["recommended_movie", "ranking_score", "best_rule_confidence", "best_rule_lift"],
+    )
+    print(f"\n{LABELS[algo]}:")
+    print(recs_df.to_string(index=False) if len(recs_df) else "No rule matches these movies.")
+    recs_df.insert(0, "rank", range(1, len(recs_df) + 1))
+    recs_df.insert(0, "algorithm", algo)
+    demo.append(recs_df)
+pd.concat(demo).to_csv(REC_DIR / "new_user_recommendations.csv", index=False)
 json.dump(new_user, open(REC_DIR / "new_user_input.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 # ---------------------------------------------------------------- hold-out evaluation (parts C/E/F)
@@ -157,8 +178,9 @@ popularity = sorted(
 )
 popularity_items = [movie for movie, _ in popularity]
 
+MODELS = list(LABELS)  # apriori, fpgrowth, baseline
 rows = []
-evaluation_records = []
+records = []
 for i, basket in enumerate(test):
     movies = list(basket)
     if len(movies) < MIN_BASKET:
@@ -166,85 +188,63 @@ for i, basket in enumerate(test):
     rng.shuffle(movies)
     n_hide = max(1, int(len(movies) * HIDE_FRAC))
     hidden, visible = set(movies[:n_hide]), set(movies[n_hide:])
-    base_rank = [m for m in popularity_items if m not in visible]
-    ranked = recommend(visible, top_n=None)
-    ranked_items = [m for m, _, _, _ in ranked]
+    ranked = {algo: [m for m, _, _, _ in recommend(algo, visible, top_n=None)] for algo in rules}
+    ranked["baseline"] = [m for m in popularity_items if m not in visible]
     row = {"test_user_index": i, "n_visible": len(visible), "n_hidden": n_hide}
-    for k in KS:
-        rec = set(ranked_items[:k])
-        row[f"n_rec@{k}"] = len(rec)
-        row[f"hits@{k}"] = len(rec & hidden)
-        row[f"base_hits@{k}"] = len(set(base_rank[:k]) & hidden)
+    for model in MODELS:
+        for k in KS:
+            row[f"{model}_n_rec@{k}"] = len(ranked[model][:k])
+            row[f"{model}_hits@{k}"] = len(set(ranked[model][:k]) & hidden)
     rows.append(row)
-    evaluation_records.append({"hidden": hidden, "ranked": ranked_items, "base_rank": base_rank})
+    records.append({"hidden": hidden, "ranked": ranked})
 per_user = pd.DataFrame(rows)
+n_users = len(records)
 
-# Keep the reported curve focused on recommendation lists up to 90 movies.
-# The cutoff is a reporting choice for readable, practically sized lists, not
-# a performance target. Metrics beyond this range are intentionally not reported.
-max_eval_k = MAX_EVAL_K
 curve_rows = []
-for k in range(1, max_eval_k + 1):
-    hits_per_user = []
-    baseline_hits_per_user = []
-    recalls = []
-    baseline_recalls = []
-    for record in evaluation_records:
-        hidden = record["hidden"]
-        hits = len(set(record["ranked"][:k]) & hidden)
-        baseline_hits = len(set(record["base_rank"][:k]) & hidden)
-        hits_per_user.append(hits)
-        baseline_hits_per_user.append(baseline_hits)
-        recalls.append(hits / len(hidden))
-        baseline_recalls.append(baseline_hits / len(hidden))
-    n_users = len(evaluation_records)
-    curve_rows.append({
-        "k": k,
-        "hit_rate": sum(hits > 0 for hits in hits_per_user) / n_users,
-        "precision": sum(hits_per_user) / (n_users * k),
-        "recall": sum(recalls) / n_users,
-        "baseline_hit_rate": sum(hits > 0 for hits in baseline_hits_per_user) / n_users,
-        "baseline_precision": sum(baseline_hits_per_user) / (n_users * k),
-        "baseline_recall": sum(baseline_recalls) / n_users,
-    })
+for k in range(1, MAX_EVAL_K + 1):
+    row = {"k": k}
+    for model in MODELS:
+        hits = [len(set(r["ranked"][model][:k]) & r["hidden"]) for r in records]
+        row[f"{model}_hit_rate"] = sum(h > 0 for h in hits) / n_users
+        row[f"{model}_precision"] = sum(hits) / (n_users * k)
+        row[f"{model}_recall"] = sum(h / len(r["hidden"]) for h, r in zip(hits, records)) / n_users
+    curve_rows.append(row)
 metric_curve = pd.DataFrame(curve_rows)
 metric_curve.to_csv(REC_DIR / "evaluation_curve.csv", index=False)
 
-max_precision_row = metric_curve.loc[metric_curve["precision"].idxmax()]
-max_recall_row = metric_curve.loc[metric_curve["recall"].idxmax()]
-max_hit_row = metric_curve.loc[metric_curve["hit_rate"].idxmax()]
-
-summary = {"test_users_evaluated": len(per_user),
-           "users_with_any_recommendation": (per_user["n_rec@10"] > 0).mean()}
+# one row per metric, one column per model
+summary = {"test_users_evaluated": {model: n_users for model in MODELS}}
+summary["users_with_any_recommendation"] = {
+    model: (per_user[f"{model}_n_rec@{KS[0]}"] > 0).mean() for model in MODELS
+}
 for k in KS:
-    n = len(per_user)
-    summary[f"hit_rate@{k}"] = (per_user[f"hits@{k}"] > 0).mean()
-    summary[f"precision@{k}"] = per_user[f"hits@{k}"].sum() / (n * k)
-    summary[f"recall@{k}"] = (per_user[f"hits@{k}"] / per_user["n_hidden"]).mean()
-    summary[f"baseline_hit_rate@{k}"] = (per_user[f"base_hits@{k}"] > 0).mean()
-    summary[f"baseline_precision@{k}"] = per_user[f"base_hits@{k}"].sum() / (n * k)
-    summary[f"baseline_recall@{k}"] = (per_user[f"base_hits@{k}"] / per_user["n_hidden"]).mean()
-summary["reported_k_limit"] = MAX_EVAL_K
-summary["highest_hit_rate_within_k_limit"] = float(max_hit_row["hit_rate"])
-summary["k_at_highest_hit_rate_within_k_limit"] = int(max_hit_row["k"])
-summary["highest_precision_within_k_limit"] = float(max_precision_row["precision"])
-summary["k_at_highest_precision_within_k_limit"] = int(max_precision_row["k"])
-summary["highest_recall_within_k_limit"] = float(max_recall_row["recall"])
-summary["k_at_highest_recall_within_k_limit"] = int(max_recall_row["k"])
-summary = pd.Series(summary)
+    for metric in METRICS:
+        summary[f"{metric}@{k}"] = {
+            model: metric_curve.loc[metric_curve["k"] == k, f"{model}_{metric}"].iloc[0]
+            for model in MODELS
+        }
+for metric in METRICS:
+    best = {m: metric_curve.loc[metric_curve[f"{m}_{metric}"].idxmax()] for m in MODELS}
+    summary[f"highest_{metric}_up_to_k{MAX_EVAL_K}"] = {m: best[m][f"{m}_{metric}"] for m in MODELS}
+    summary[f"k_at_highest_{metric}"] = {m: best[m]["k"] for m in MODELS}
+summary = pd.DataFrame(summary).T.rename_axis("metric")
 print(summary.round(4).to_string())
 per_user.to_csv(REC_DIR / "test_user_evaluation.csv", index=False)
-summary.rename_axis("metric").to_frame("value").to_csv(
-    REC_DIR / "evaluation_summary.csv"
-)
+summary.to_csv(REC_DIR / "evaluation_summary.csv")
 
-print("\nRule metrics (support / confidence / lift):")
-print(rules_df[["support", "confidence", "lift"]].describe().loc[["count", "mean", "min", "max"]].round(3))
-print(f"\nRanking: {RANK_BY} (confidence × lift)")
-print(f"Reported range: k=1 to k={MAX_EVAL_K}")
-print(f"Highest hit rate in range: {max_hit_row['hit_rate']:.3f} at k={int(max_hit_row['k'])}")
-print(f"Highest recall in range: {max_recall_row['recall']:.3f} at k={int(max_recall_row['k'])}")
-print(f"Highest precision in range: {max_precision_row['precision']:.3f} at k={int(max_precision_row['k'])}")
+rule_summary = pd.DataFrame({
+    algo: {
+        "rules": len(df),
+        "mean_support": df["support"].mean(),
+        "mean_confidence": df["confidence"].mean(),
+        "mean_lift": df["lift"].mean(),
+        "max_lift": df["lift"].max(),
+    }
+    for algo, df in rules.items()
+}).rename_axis("metric")
+print("\nRule statistics:")
+print(rule_summary.round(3).to_string())
+rule_summary.to_csv(REC_DIR / "rule_comparison.csv")
 
 # ---------------------------------------------------------------- visualizations (part G + E)
 print("\n" + "=" * 55 + "\nSTEP 4: Visualizations\n" + "=" * 55)
@@ -264,90 +264,99 @@ plt.barh([name(m) for m in top_movies.index], top_movies.values, color="darkoran
 plt.title("Most liked movies (train users)"); plt.xlabel("Users who liked it")
 save_fig("top_movies.png")
 
-sc = plt.scatter(rules_df["support"], rules_df["confidence"], c=rules_df["lift"], cmap="viridis", alpha=0.7)
-plt.colorbar(sc, label="Lift"); plt.xlabel("Support"); plt.ylabel("Confidence")
-plt.title("Rules: support vs confidence (color = lift)")
-save_fig("rules_scatter.png")
+# rule statistics side by side
+fig, axes = plt.subplots(1, 4, figsize=(16, 4))
+for ax, stat in zip(axes, ["rules", "mean_support", "mean_confidence", "mean_lift"]):
+    bars = ax.bar(["Apriori", "FP-Growth"], rule_summary.loc[stat, list(rules)],
+                  color=[COLORS[a] for a in rules])
+    ax.bar_label(bars, fmt="%.0f" if stat == "rules" else "%.3f")
+    ax.set_title(stat.replace("_", " ").capitalize())
+    ax.margins(y=0.12)
+save_fig("rule_comparison.png")
 
-# A->B and B->A share lift; show each movie pair once
-uniq = rules_df.assign(key=[frozenset(a.split(SEP)) | frozenset(c.split(SEP))
-                            for a, c in zip(rules_df["antecedents"], rules_df["consequents"])])
-uniq = uniq.sort_values(["lift", "confidence"], ascending=False).drop_duplicates("key")
-top = uniq.head(10).iloc[::-1]
-labels = [f"{label(a.split(SEP))} → {label(c.split(SEP))}" for a, c in zip(top["antecedents"], top["consequents"])]
-plt.figure(figsize=(11, 5))
-plt.barh(labels, top["lift"], color="crimson")
-plt.xlabel("Lift"); plt.title("Top 10 rules by lift")
+fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True, sharey=True)
+vmin = min(df["lift"].min() for df in rules.values())
+vmax = max(df["lift"].max() for df in rules.values())
+for ax, (algo, df) in zip(axes, rules.items()):
+    sc = ax.scatter(df["support"], df["confidence"], c=df["lift"], cmap="viridis",
+                    vmin=vmin, vmax=vmax, alpha=0.7, s=14)
+    ax.set_title(LABELS[algo]); ax.set_xlabel("Support"); ax.set_ylabel("Confidence")
+fig.colorbar(sc, ax=axes, label="Lift")
+plt.savefig(VIS_DIR / "rules_scatter.png", dpi=150, bbox_inches="tight")
+plt.close()
+print("Saved plot: rules_scatter.png")
+
+
+def unique_pairs(df):
+    """A->B and B->A share lift; keep each movie pair once."""
+    keys = [frozenset(a.split(SEP)) | frozenset(c.split(SEP))
+            for a, c in zip(df["antecedents"], df["consequents"])]
+    return df.assign(key=keys).sort_values(["lift", "confidence"], ascending=False).drop_duplicates("key")
+
+
+fig, axes = plt.subplots(2, 1, figsize=(12, 10))
+for ax, (algo, df) in zip(axes, rules.items()):
+    top = unique_pairs(df).head(10).iloc[::-1]
+    labels = [f"{label(a.split(SEP))} → {label(c.split(SEP))}"
+              for a, c in zip(top["antecedents"], top["consequents"])]
+    ax.barh(labels, top["lift"], color=COLORS[algo])
+    ax.set_xlabel("Lift"); ax.set_title(f"Top 10 rules by lift: {LABELS[algo]}")
 save_fig("top_rules_lift.png")
 
-g = nx.DiGraph()
-for r in uniq.head(15).itertuples():
-    g.add_edge(label(r.antecedents.split(SEP)), label(r.consequents.split(SEP)))
-plt.figure(figsize=(12, 9))
-nx.draw_networkx(g, nx.spring_layout(g, seed=1, k=1.2), node_color="lightblue",
-                 node_size=1600, font_size=7, arrows=True)
-plt.title("Top 15 rules (network)"); plt.axis("off")
+fig, axes = plt.subplots(1, 2, figsize=(22, 10))
+for ax, (algo, df) in zip(axes, rules.items()):
+    g = nx.DiGraph()
+    for r in unique_pairs(df).head(15).itertuples():
+        g.add_edge(label(r.antecedents.split(SEP)), label(r.consequents.split(SEP)))
+    nx.draw_networkx(g, nx.spring_layout(g, seed=1, k=1.2), ax=ax, node_color="lightblue",
+                     node_size=1400, font_size=7, arrows=True)
+    ax.set_title(f"Top 15 rules: {LABELS[algo]}"); ax.axis("off")
 save_fig("rules_network.png")
 
-# predicted vs actual
-x = range(len(KS)); w = 0.35
-fig, axes = plt.subplots(1, 2, figsize=(11, 4))
-for ax, metric in zip(axes, ["precision", "recall"]):
-    ax.bar([i - w / 2 for i in x], [summary[f"{metric}@{k}"] for k in KS], w, label="Association rules")
-    ax.bar([i + w / 2 for i in x], [summary[f"baseline_{metric}@{k}"] for k in KS], w, label="Popularity baseline")
+# hit rate, precision and recall at the selected k values
+x = range(len(KS)); w = 0.27
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+for ax, (metric, title) in zip(axes, METRICS.items()):
+    for offset, model in zip((-w, 0, w), MODELS):
+        ax.bar([i + offset for i in x], [summary.loc[f"{metric}@{k}", model] for k in KS], w,
+               label=LABELS[model], color=COLORS[model])
     ax.set_xticks(list(x)); ax.set_xticklabels([f"k={k}" for k in KS])
-    ax.set_title(f"{metric.capitalize()}@k"); ax.legend()
-save_fig("precision_recall_at_k.png")
+    ax.set_title(f"{title}@k")
+fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=3, bbox_to_anchor=(0.5, 0))
+fig.tight_layout()
+plt.savefig(VIS_DIR / "precision_recall_at_k.png", dpi=150, bbox_inches="tight")
+plt.close()
+print("Saved plot: precision_recall_at_k.png")
 
-# Metric curves compare association-rule ranking with the popularity baseline.
-fig, axes = plt.subplots(1, 3, figsize=(16, 4.8))
-for ax, metric, title in zip(
-    axes,
-    ["hit_rate", "recall", "precision"],
-    ["Hit rate@k", "Recall@k", "Precision@k"],
-):
-    ax.plot(metric_curve["k"], metric_curve[metric],
-            label="Association rules", linewidth=2)
-    ax.plot(metric_curve["k"], metric_curve[f"baseline_{metric}"],
-            label="Popularity baseline", linewidth=1.6, alpha=0.85)
-    ax.set_title(title)
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+for ax, (metric, title) in zip(axes, METRICS.items()):
+    for model in MODELS:
+        ax.plot(metric_curve["k"], metric_curve[f"{model}_{metric}"], label=LABELS[model],
+                color=COLORS[model], linewidth=2, marker="o", markevery=[k - 1 for k in KS])
+    ax.set_title(f"{title}@k")
     ax.set_xlabel("Number of recommendations (k)")
     ax.set_ylabel("Score")
-    ax.set_xlim(1, MAX_EVAL_K)
-    ax.set_ylim(0, 1.02)
-    ax.grid(alpha=0.25)
-    # Mark the commonly inspected top-10 operating point.
-    point = metric_curve.loc[metric_curve["k"] == 10].iloc[0]
-    ax.scatter([10], [point[metric]], zorder=4)
-    ax.annotate(f"k=10: {point[metric]:.1%}", (10, point[metric]),
-                xytext=(7, 8), textcoords="offset points", fontsize=8)
+    ax.set_xlim(1, MAX_EVAL_K + 1)
+    ax.set_ylim(bottom=0)
 axes[0].legend(fontsize=8, loc="lower right")
-fig.suptitle("Recommendation metrics across k (up to 90 recommendations)")
-fig.tight_layout()
+fig.suptitle("Apriori vs FP-Growth across k")
 save_fig("metrics_vs_k.png")
 
+first_k = KS[0]
 hidden_counts = per_user["n_hidden"]
-hits_at_10 = per_user["hits@10"]
 jittered_hidden = hidden_counts + pd.Series(
-    [rng.uniform(-0.2, 0.2) for _ in range(len(per_user))],
-    index=per_user.index,
+    [rng.uniform(-0.2, 0.2) for _ in range(len(per_user))], index=per_user.index
 )
-
-plt.figure(figsize=(8, 5))
-plt.scatter(jittered_hidden, hits_at_10, alpha=0.5)
-max_hidden = max(int(hidden_counts.max()), 1)
-reference_x = list(range(max_hidden + 1))
-maximum_possible_hits = [min(count, 10) for count in reference_x]
-plt.plot(
-    reference_x,
-    maximum_possible_hits,
-    "r--",
-    label="Maximum possible hits@10",
-)
-plt.xlabel("Hidden liked movies per user")
-plt.ylabel("Correct recommendations among top 10")
-plt.title("Hidden liked movies vs correct top-10 recommendations")
-plt.legend()
+reference_x = list(range(int(hidden_counts.max()) + 1))
+fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True, sharey=True)
+for ax, algo in zip(axes, rules):
+    ax.scatter(jittered_hidden, per_user[f"{algo}_hits@{first_k}"], alpha=0.5, color=COLORS[algo])
+    ax.plot(reference_x, [min(c, first_k) for c in reference_x], "r--",
+            label=f"Maximum possible hits@{first_k}")
+    ax.set_title(LABELS[algo])
+    ax.set_xlabel("Hidden liked movies per user")
+    ax.set_ylabel(f"Correct recommendations in top {first_k}")
+    ax.legend()
 save_fig("predicted_vs_actual.png")
 
 print("\n" + "=" * 55 + "\nEVALUATION & RECOMMENDATIONS COMPLETED!\n" + "=" * 55)
