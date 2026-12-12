@@ -27,11 +27,9 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # FP-GROWTH PARAMETERS
 # ============================================================
 
-MIN_SUPPORT = 0.02
-MIN_CONFIDENCE = 0.30
+MIN_SUPPORT = 0.01
+MIN_CONFIDENCE = 0.40
 MIN_LIFT = 1.2
-
-MIN_LENGTH = 2
 MAX_LENGTH = 2
 
 
@@ -118,7 +116,7 @@ print("\n[5] Saving frequent itemsets...")
 
 frequent_itemsets = all_frequent_itemsets[
     all_frequent_itemsets["itemsets"].apply(
-        lambda items: len(items) >= MIN_LENGTH
+        lambda items: len(items) >= 2
     )
 ].copy()
 
