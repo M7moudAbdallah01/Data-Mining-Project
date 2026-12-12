@@ -27,7 +27,7 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # FP-GROWTH PARAMETERS
 # ============================================================
 
-MIN_SUPPORT = 0.01
+MIN_SUPPORT = 0.03
 MIN_CONFIDENCE = 0.40
 MIN_LIFT = 1.2
 MAX_LENGTH = 2
