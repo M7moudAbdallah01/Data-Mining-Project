@@ -1,13 +1,4 @@
-"""
-Step 4: compare Apriori and FP-Growth rules: recommendations (part D), hold-out
-evaluation (parts C/E/F) and visualizations (part G).
 
-Needs the outputs of both 3_apriori_rule_mining.py and 03_fpgrowth_rule_mining.py.
-
-Run:  python src/4_evaluation_recommendations.py
-Predict for a new user:
-      python src/4_evaluation_recommendations.py --movies "2948 - From Russia with Love (1963)"
-"""
 import argparse
 import json
 import random
@@ -39,13 +30,13 @@ REC_DIR.mkdir(parents=True, exist_ok=True)
 VIS_DIR.mkdir(parents=True, exist_ok=True)
 
 KS = [15, 20, 50, 70, 90]
-MAX_EVAL_K = 90       # report curves for practical recommendation lists up to 90 movies
-HIDE_FRAC = 0.20      # share of each test user's liked movies that is hidden
-MIN_BASKET = 5        # test users with fewer liked movies are skipped
+MAX_EVAL_K = 90    
+HIDE_FRAC = 0.20      
+MIN_BASKET = 5        
 SEED = 42
 SEP = " | "
-RANK_BY = "confidence_lift"  # rank by confidence × lift, then confidence and lift
-DEMO_RANK_BY = "confidence_lift"  # keep the new-user demo consistent with evaluation
+RANK_BY = "confidence_lift"
+DEMO_RANK_BY = "confidence_lift"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--movies", nargs="*", help='liked movies of a NEW user, e.g. "2948 - From Russia with Love (1963)"')
@@ -53,7 +44,6 @@ args = ap.parse_args()
 
 
 def name(item):
-    """'2948 - Dr. No (1962)' -> 'Dr. No (1962)' (for plot labels)."""
     t = item.split(" - ", 1)[-1]
     return t if len(t) <= 30 else t[:29] + "…"
 
@@ -88,9 +78,8 @@ compiled = {
 }
 
 
-# ---------------------------------------------------------------- recommender (part D)
+# ---------------------------------------------------------------- recommender
 def recommend(algo, liked, top_n=15, rank_by=None):
-    """Recommend unseen consequents, summing confidence × lift across matching rules."""
     rank_by = rank_by or RANK_BY
     liked = set(liked)
     scores = {}
@@ -128,7 +117,6 @@ antecedent_items = {m for c in compiled.values() for a, _, _, _ in c for m in a}
 
 
 def resolve(text):
-    """Match user text to an item. Accepts '1 - Toy Story (1995)' or just 'Toy Story (1995)' (case-insensitive)."""
     t = text.strip().lower()
     for it in all_items:
         if it.lower() == t or it.split(" - ", 1)[-1].lower() == t:
@@ -148,7 +136,7 @@ if args.movies:
             new_user.append(item)
         else:
             new_user.append(item)
-else:  # default demo: antecedents of the 3 strongest FP-Growth rules (both models can fire on these)
+else:
     new_user = sorted({m for a, _, _, _ in compiled["fpgrowth"][:3] for m in a})
 print("New user liked:")
 for m in new_user:
@@ -167,11 +155,10 @@ for algo in rules:
 pd.concat(demo).to_csv(REC_DIR / "new_user_recommendations.csv", index=False)
 json.dump(new_user, open(REC_DIR / "new_user_input.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
-# ---------------------------------------------------------------- hold-out evaluation (parts C/E/F)
+# ---------------------------------------------------------------- hold-out evaluation
 print("\n" + "=" * 55 + "\nSTEP 3: Hold-out evaluation on test users\n" + "=" * 55)
 rng = random.Random(SEED)
 popularity_counts = pd.Series([m for t in train for m in t]).value_counts()
-# Sort ties by movie name so baseline results are reproducible across runs.
 popularity = sorted(
     popularity_counts.items(),
     key=lambda item: (-item[1], item[0]),
@@ -248,7 +235,7 @@ print("\nRule statistics:")
 print(rule_summary.round(3).to_string())
 rule_summary.to_csv(REC_DIR / "rule_comparison.csv")
 
-# ---------------------------------------------------------------- visualizations (part G + E)
+# ---------------------------------------------------------------- visualizations
 print("\n" + "=" * 55 + "\nSTEP 4: Visualizations\n" + "=" * 55)
 sns.set_theme(style="whitegrid")
 
@@ -290,7 +277,6 @@ print("Saved plot: rules_scatter.png")
 
 
 def unique_pairs(df):
-    """A->B and B->A share lift; keep each movie pair once."""
     keys = [frozenset(a.split(SEP)) | frozenset(c.split(SEP))
             for a, c in zip(df["antecedents"], df["consequents"])]
     return df.assign(key=keys).sort_values(["lift", "confidence"], ascending=False).drop_duplicates("key")
