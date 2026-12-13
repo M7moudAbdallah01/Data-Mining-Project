@@ -1,4 +1,3 @@
-
 import argparse
 import json
 import random
@@ -30,9 +29,9 @@ REC_DIR.mkdir(parents=True, exist_ok=True)
 VIS_DIR.mkdir(parents=True, exist_ok=True)
 
 KS = [15, 20, 50, 70, 90]
-MAX_EVAL_K = 90    
-HIDE_FRAC = 0.20      
-MIN_BASKET = 5        
+MAX_EVAL_K = 90
+HIDE_FRAC = 0.20
+MIN_BASKET = 5
 SEED = 42
 SEP = " | "
 RANK_BY = "confidence_lift"
@@ -59,7 +58,6 @@ def save_fig(filename):
     print("Saved plot:", filename)
 
 
-# ---------------------------------------------------------------- load
 print("=" * 55 + "\nSTEP 1: Loading data\n" + "=" * 55)
 rules = {algo: pd.read_csv(path) for algo, path in RULE_FILES.items()}
 train = json.load(open(PROCESSED / "train_transactions.json", encoding="utf-8"))
@@ -78,7 +76,6 @@ compiled = {
 }
 
 
-# ---------------------------------------------------------------- recommender
 def recommend(algo, liked, top_n=15, rank_by=None):
     rank_by = rank_by or RANK_BY
     liked = set(liked)
@@ -155,7 +152,6 @@ for algo in rules:
 pd.concat(demo).to_csv(REC_DIR / "new_user_recommendations.csv", index=False)
 json.dump(new_user, open(REC_DIR / "new_user_input.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
-# ---------------------------------------------------------------- hold-out evaluation
 print("\n" + "=" * 55 + "\nSTEP 3: Hold-out evaluation on test users\n" + "=" * 55)
 rng = random.Random(SEED)
 popularity_counts = pd.Series([m for t in train for m in t]).value_counts()
@@ -165,7 +161,7 @@ popularity = sorted(
 )
 popularity_items = [movie for movie, _ in popularity]
 
-MODELS = list(LABELS)  # apriori, fpgrowth, baseline
+MODELS = list(LABELS)
 rows = []
 records = []
 for i, basket in enumerate(test):
@@ -199,7 +195,6 @@ for k in range(1, MAX_EVAL_K + 1):
 metric_curve = pd.DataFrame(curve_rows)
 metric_curve.to_csv(REC_DIR / "evaluation_curve.csv", index=False)
 
-# one row per metric, one column per model
 summary = {"test_users_evaluated": {model: n_users for model in MODELS}}
 summary["users_with_any_recommendation"] = {
     model: (per_user[f"{model}_n_rec@{KS[0]}"] > 0).mean() for model in MODELS
@@ -235,7 +230,6 @@ print("\nRule statistics:")
 print(rule_summary.round(3).to_string())
 rule_summary.to_csv(REC_DIR / "rule_comparison.csv")
 
-# ---------------------------------------------------------------- visualizations
 print("\n" + "=" * 55 + "\nSTEP 4: Visualizations\n" + "=" * 55)
 sns.set_theme(style="whitegrid")
 
@@ -253,7 +247,6 @@ plt.barh([name(m) for m in top_movies.index], top_movies.values, color="darkoran
 plt.title("Most liked movies (train users)"); plt.xlabel("Users who liked it")
 save_fig("top_movies.png")
 
-# rule statistics side by side
 fig, axes = plt.subplots(2, 4, figsize=(16, 8))
 for ax, stat in zip(axes.flat, rule_summary.index):
     bars = ax.bar(["Apriori", "FP-Growth"], rule_summary.loc[stat, list(rules)],
@@ -301,7 +294,6 @@ for ax, (algo, df) in zip(axes, rules.items()):
     ax.set_title(f"Top 15 rules: {LABELS[algo]}"); ax.axis("off")
 save_fig("rules_network.png")
 
-# hit rate, precision and recall at the selected k values
 x = range(len(KS)); w = 0.27
 fig, axes = plt.subplots(1, 3, figsize=(18, 5))
 for ax, (metric, title) in zip(axes, METRICS.items()):
@@ -330,22 +322,20 @@ axes[0].legend(fontsize=8, loc="lower right")
 fig.suptitle("Apriori vs FP-Growth across k")
 save_fig("metrics_vs_k.png")
 
-# predicted vs actual: average counts per test user
 first_k = KS[0]
-categories = ["Actually liked\n(hidden)", "Recommended", "Correct", "Incorrect"]
+categories = ["Actually liked\n(hidden)", "Recommended"]
 w = 0.38
 plt.figure(figsize=(10, 5.5))
 for offset, algo in zip((-w / 2, w / 2), rules):
     recommended = per_user[f"{algo}_n_rec@{first_k}"]
-    correct = per_user[f"{algo}_hits@{first_k}"]
-    values = [per_user["n_hidden"].mean(), recommended.mean(), correct.mean(), (recommended - correct).mean()]
+    values = [per_user["n_hidden"].mean(), recommended.mean()]
     bars = plt.bar([i + offset for i in range(len(categories))], values, w,
                    label=LABELS[algo], color=COLORS[algo])
     plt.bar_label(bars, fmt="%.2f", fontsize=9)
 plt.xticks(range(len(categories)), categories)
 plt.ylabel("Average movies per test user")
-plt.title(f"Predicted vs actual (top {first_k} recommendations)")
-plt.margins(y=0.12)
+plt.title(f"Liked vs recommended movies (top {first_k})")
+plt.margins(y=0.2)
 plt.legend()
 save_fig("predicted_vs_actual.png")
 
