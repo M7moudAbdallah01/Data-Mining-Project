@@ -1,15 +1,11 @@
-
 import json
 import pandas as pd
-
 from pathlib import Path
 from mlxtend.preprocessing import TransactionEncoder
 from mlxtend.frequent_patterns import fpgrowth, association_rules
 
 
-# ============================================================
-# PATHS
-# ============================================================
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -23,9 +19,7 @@ OUTPUT_DIR = BASE_DIR / "outputs" / "fpgrowth_rules"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# ============================================================
 # FP-GROWTH PARAMETERS
-# ============================================================
 
 MIN_SUPPORT = 0.03
 MIN_CONFIDENCE = 0.20
@@ -33,9 +27,7 @@ MIN_LIFT = 1.2
 MAX_LENGTH = 2
 
 
-# ============================================================
 # STEP 1: LOAD TRANSACTIONS
-# ============================================================
 
 print("=" * 60)
 print("FP-GROWTH ASSOCIATION RULE MINING")
@@ -61,9 +53,7 @@ print("\n[2] Example transaction:")
 print(transactions[0][:10])
 
 
-# ============================================================
 # STEP 2: ONE-HOT ENCODING
-# ============================================================
 
 print("\n[3] Converting transactions to One-Hot Encoding...")
 
@@ -80,9 +70,7 @@ print(f"Basket shape: {basket_df.shape}")
 print("One-Hot Encoding completed!")
 
 
-# ============================================================
 # STEP 3: APPLY FP-GROWTH
-# ============================================================
 
 print("\n[4] Applying FP-Growth...")
 
@@ -108,9 +96,7 @@ if all_frequent_itemsets.empty:
     )
 
 
-# ============================================================
 # STEP 4: SAVE FREQUENT ITEMSETS
-# ============================================================
 
 print("\n[5] Saving frequent itemsets...")
 
@@ -139,9 +125,7 @@ print(
 )
 
 
-# ============================================================
 # STEP 5: GENERATE ASSOCIATION RULES
-# ============================================================
 
 print("\n[6] Generating association rules...")
 
@@ -154,9 +138,8 @@ rules = association_rules(
 print("Rules before lift filtering:", len(rules))
 
 
-# ============================================================
+
 # STEP 6: FILTER AND FORMAT RULES
-# ============================================================
 
 print("\n[7] Filtering association rules...")
 
@@ -199,9 +182,7 @@ rules = rules.sort_values(
 ).reset_index(drop=True)
 
 
-# ============================================================
 # STEP 7: SAVE RULES
-# ============================================================
 
 print("\n[8] Saving association rules...")
 
@@ -217,9 +198,6 @@ print("\nTop 10 FP-Growth Rules:")
 print(rules.head(10).to_string(index=False))
 
 
-# ============================================================
-# FINAL SUMMARY
-# ============================================================
 
 print("\n" + "=" * 60)
 print("FP-GROWTH COMPLETED SUCCESSFULLY!")
