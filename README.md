@@ -1,5 +1,3 @@
-@ -1 +1,490 @@
-# Data-Mining-Project
 # Data Mining Project
 
 A complete academic Data Mining project covering three different problem types: **Classification**, **Regression**, and **Association Rule Mining**. Each task uses its own dataset, preprocessing workflow, algorithms, evaluation metrics, and visualizations.
